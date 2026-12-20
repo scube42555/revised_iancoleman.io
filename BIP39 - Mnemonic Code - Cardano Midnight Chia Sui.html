@@ -33970,7 +33970,11 @@ let wasm_bindgen;
         $("#account-bip44").closest(".form-group").toggleClass("hidden", m === "chia");  // Chia has no account level
         for (var k in EL) { EL[k]().html(saved[k]); }
         $("#purpose-bip44").val(m ? cfg.purpose : 44);
-        if (!m) { $("#change-bip44").val(0); return; }
+        if (!m) {
+            $("#change-bip44").val(0);
+            $("#bip44-path").val("m/44'/" + $("#coin-bip44").val() + "'/" + account() + "'/0");  // drop our coin's path
+            return;
+        }
 
         var role = $("#alt-role").empty();
         (cfg.roles || []).forEach(function(r) { role.append($("<option>").val(r[0]).text(r[1])); });
@@ -34009,12 +34013,26 @@ let wasm_bindgen;
         if (!$("#bip44-tab").hasClass("active") && (cfg.singleTab || !$("#bip32-tab").hasClass("active"))) {
             $("#bip44-tab a").tab("show");
         }
+        showPath();
     };
+
+    // The page fills the BIP44 path field only once there is a mnemonic / seed; show this coin's path right away.
+    function showPath() {
+        if (!current) { return; }
+        var p;
+        if (current === "chia") { p = chiaBase(hardenedChecked()); }
+        else if (current === "sui") { p = suiBase(); }
+        else { p = "m/" + CFG[current].purpose + "'/" + (current === "cardano" ? 1815 : 2400) + "'/" + account() + "'/" + selectedRole(); }
+        $("#bip44-path").val(p);
+    }
 
     $("#alt-role").on("change", function() {
         $("#change-bip44").val($(this).val());
+        showPath();
         recompute();
     });
+    $("#account-bip44").on("input", showPath);
+    $(".hardened-addresses").on("change", showPath);
 
     function cardanoRoot() {
         var phrase = $("#phrase").val().trim(), pass = $("#passphrase").val();
