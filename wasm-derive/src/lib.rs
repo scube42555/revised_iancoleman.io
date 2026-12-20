@@ -1,11 +1,13 @@
 // WASM port of midnight-offline-derive/src/main.rs (same derivation logic, same crate revs),
-// extended with per-row derivation for the BIP39 page (any account / role / index) and Cardano + Chia keys.
+// extended with per-row derivation for the BIP39 page (any account / role / index) and Cardano + Chia + Sui keys.
 use bech32::{self, ToBase32, Variant};
 use bip32::{DerivationPath, XPrv};
 use bip39::Mnemonic;
 use chia_bls::{DerivableKey, PublicKey as ChiaPk, SecretKey as ChiaSk};
 use chia_puzzle_types::{standard::StandardArgs, DeriveSynthetic};
 use blake2::{digest::{Update, VariableOutput}, Blake2bVar};
+use base64::Engine;
+use hmac::{Hmac, Mac};
 use ed25519_bip32::{DerivationScheme as Scheme, XPrv as EdXPrv};
 use midnight_base_crypto::repr::BinaryHashRepr;
 use midnight_base_crypto::signatures::SigningKey;
@@ -289,6 +291,76 @@ pub fn chia_row(seed_hex: &str, network: &str, role: u32, index: u32, hardened: 
     let pk = sk.public_key();
     let address = if role == CHIA_WALLET { chia_address(&pk, network) } else { "n/a (key only)".to_string() };
     Ok(obj(&[("address", address), ("publicKey", hex(&pk.to_bytes())), ("privateKey", hex(&sk.to_bytes()))]))
+}
+
+// ---------------------------------------------------------------- Sui
+
+/// SLIP-0010 Ed25519 key (private key, chain code) at a fully hardened path such as m/44'/784'/0'/0'/0'.
+fn slip10_ed25519(seed: &[u8], path: &str) -> Result<([u8; 32], [u8; 32]), String> {
+    let hmac512 = |key: &[u8], parts: &[&[u8]]| -> ([u8; 32], [u8; 32]) {
+        let mut m = Hmac::<sha2::Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
+        for p in parts { Mac::update(&mut m, p); }
+        let out = m.finalize().into_bytes();
+        (out[..32].try_into().unwrap(), out[32..].try_into().unwrap())
+    };
+    let mut levels = path.trim().split('/');
+    if levels.next() != Some("m") {
+        return Err(format!("Bad derivation path '{path}': must start with m"));
+    }
+    let (mut k, mut c) = hmac512(b"ed25519 seed", &[seed]);
+    for level in levels {
+        let n = level.strip_suffix('\'').or_else(|| level.strip_suffix('h'))
+            .ok_or_else(|| format!("Bad derivation path '{path}': Ed25519 (SLIP-0010) supports hardened levels only"))?;
+        let i: u32 = n.parse().ok().filter(|i| *i < HARD)
+            .ok_or_else(|| format!("Bad derivation path '{path}': invalid level '{level}'"))?;
+        (k, c) = hmac512(&c, &[&[0u8], &k, &(HARD | i).to_be_bytes()]);
+    }
+    Ok((k, c))
+}
+
+fn ed25519_public(sk: &[u8; 32]) -> [u8; 32] {
+    cryptoxide::ed25519::keypair(sk).1
+}
+
+/// SLIP-0010 keys for the Sui tab: master, account (m/44'/784'/a') and change (m/44'/784'/a'/0') levels.
+#[wasm_bindgen]
+pub fn sui_keys(seed_hex: &str, account: u32) -> Result<String, JsError> {
+    let seed = decode_hex(seed_hex).map_err(err)?;
+    let key = |path: &str| -> Result<(String, String), JsError> {
+        let (k, c) = slip10_ed25519(&seed, path).map_err(err)?;
+        Ok((format!("{}{}", hex(&k), hex(&c)), hex(&ed25519_public(&k))))
+    };
+    let (master, _) = key("m")?;
+    let (acct_sk, acct_pk) = key(&format!("m/44'/784'/{account}'"))?;
+    let (chg_sk, chg_pk) = key(&format!("m/44'/784'/{account}'/0'"))?;
+    Ok(obj(&[
+        ("master", master),
+        ("accountSk", acct_sk), ("accountPk", acct_pk),
+        ("changeSk", chg_sk), ("changePk", chg_pk),
+    ]))
+}
+
+/// One Derived Addresses row for Sui (Ed25519 scheme, flag 0x00) at a fully hardened path.
+/// address = 0x ++ blake2b-256(flag ++ pk); public key = base64(flag ++ pk), as `sui keytool` prints it;
+/// private key = bech32 "suiprivkey" of flag ++ sk (the Sui wallet export format).
+#[wasm_bindgen]
+pub fn sui_row(seed_hex: &str, path: &str) -> Result<String, JsError> {
+    let seed = decode_hex(seed_hex).map_err(err)?;
+    let (sk, _) = slip10_ed25519(&seed, path).map_err(err)?;
+    let pk = ed25519_public(&sk);
+    let mut flag_pk = vec![0u8];
+    flag_pk.extend_from_slice(&pk);
+    let mut h = Blake2bVar::new(32).unwrap();
+    h.update(&flag_pk);
+    let mut addr = [0u8; 32];
+    h.finalize_variable(&mut addr).unwrap();
+    let mut flag_sk = vec![0u8];
+    flag_sk.extend_from_slice(&sk);
+    Ok(obj(&[
+        ("address", format!("0x{}", hex(&addr))),
+        ("publicKey", base64::engine::general_purpose::STANDARD.encode(&flag_pk)),
+        ("privateKey", b32("suiprivkey", &flag_sk, Variant::Bech32)),
+    ]))
 }
 
 // ---------------------------------------------------------------- full summary (regression check vs native CLI)

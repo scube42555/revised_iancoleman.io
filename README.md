@@ -1,13 +1,15 @@
-# BIP39 Mnemonic Code — Cardano + Midnight + Chia
+# BIP39 Mnemonic Code — Cardano + Midnight + Chia + Sui
 
 A single, self-contained, **offline** HTML page based on
-[Ian Coleman's BIP39 tool](https://github.com/iancoleman/bip39) (v0.5.6), extended with three coins:
+[Ian Coleman's BIP39 tool](https://github.com/iancoleman/bip39) (v0.5.6), extended with four coins. Each network has its own entry in the Coin list (like
+"BTC - Bitcoin" / "BTC - Bitcoin Testnet"), and the entries are sorted alphabetically among the original coins:
 
 - **NIGHT - Midnight**: unshielded, Dust and shielded (Zswap) addresses and keys
 - **ADA - Cardano**: payment, change, stake and DRep keys and addresses (CIP-1852)
+- **SUI - Sui**: Ed25519 (SLIP-0010) addresses and keys, in the formats used by the Sui wallet and `sui keytool`
 - **XCH - Chia**: BLS wallet keys and `xch` addresses, plus farmer, pool, local and singleton keys
 
-The Midnight, Cardano and Chia key derivation is done by Rust code compiled to WebAssembly and embedded
+The Midnight, Cardano, Chia and Sui key derivation is done by Rust code compiled to WebAssembly and embedded
 in the page. It uses the same `midnight-ledger` crates (pinned to rev `9f9842e`) as the
 `midnight-offline-derive` CLI, so its output matches that tool exactly. Chia uses the official
 [`chia_rs`](https://github.com/Chia-Network/chia_rs) crates (`chia-bls`, `chia-puzzle-types` 0.55.0), the same
@@ -19,11 +21,12 @@ code the Chia reference wallet runs.
 
 ## Usage
 
-Open `BIP39 - Mnemonic Code - Cardano Midnight Chia.html` in a browser (no server needed). Enter or
-generate a mnemonic and optional passphrase, then pick a coin:
+Open `BIP39 - Mnemonic Code - Cardano Midnight Chia Sui.html` in a browser (no server needed). Enter or
+generate a mnemonic and optional passphrase, then pick a coin and network:
 
 ### NIGHT - Midnight
-- **Network:** mainnet, preprod, preview, testnet, undeployed (changes the address prefix, e.g. `mn_addr_preprod1…`).
+- **Coin list entries:** `NIGHT - Midnight` (mainnet), `NIGHT - Midnight preprod`, `… preview`, `… testnet`, `… undeployed`
+  (the network changes the address prefix, e.g. `mn_addr_preprod1…`).
 - **Derivation Path:** BIP32 and **BIP44 (Midnight)** tabs only. In the BIP44 tab, *External / Internal*
   is replaced by **Role**:
 
@@ -42,7 +45,8 @@ generate a mnemonic and optional passphrase, then pick a coin:
   otherwise from the Role selector.
 
 ### ADA - Cardano
-- **Network:** mainnet, preprod, preview (preprod and preview share network id 0, so their addresses are identical).
+- **Coin list entries:** `ADA - Cardano` (mainnet), `ADA - Cardano preprod`, `ADA - Cardano preview`
+  (preprod and preview share network id 0, so their addresses are identical).
 - **Derivation Path:** a single **CIP-1852** tab: `m/1852'/1815'/account'/role/index` with
   **Role** = 0 Payment, 1 Change, 2 Stake, 3 DRep.
 - Keys are BIP32-**Ed25519** (Icarus): root = PBKDF2-HMAC-SHA512(passphrase, mnemonic *entropy*, 4096, 96 bytes).
@@ -54,7 +58,7 @@ generate a mnemonic and optional passphrase, then pick a coin:
   - Keys in CIP-5 bech32 (`addr_vk` / `addr_xsk`, `stake_…`, `drep_…`)
 
 ### XCH - Chia
-- **Network:** mainnet (`xch1…`), testnet11 (`txch1…`).
+- **Coin list entries:** `XCH - Chia` (mainnet, `xch1…`), `XCH - Chia testnet11` (`txch1…`).
 - **Derivation Path:** a single **EIP-2333 (Chia)** tab: `m/12381/8444/role/index` (Chia has no account level),
   with **Role** = 2 Wallet (default), 0 Farmer, 1 Pool, 3 Local / plot, 5 Pool singleton (plot NFT owner).
 - Keys are BLS12-381. Master key = `AugSchemeMPL.key_gen(BIP39 seed)` (IETF BLS KeyGen draft 03, which is what
@@ -67,6 +71,17 @@ generate a mnemonic and optional passphrase, then pick a coin:
   `p2_delegated_puzzle_or_hidden_puzzle` curried with the synthetic key); other roles are key only.
   Public keys are 48-byte G1 (hex) and private keys are 32 bytes (hex).
 - The Chia wallet uses an **empty** BIP39 passphrase; any passphrase changes every key.
+
+### SUI - Sui
+- **Coin list entry:** `SUI - Sui` (one entry: Sui addresses are the same on mainnet, testnet and devnet).
+- **Derivation Path:** a single **SLIP-0010 (Sui)** tab: `m/44'/784'/account'/0'/index'`. Every level is hardened,
+  because SLIP-0010 Ed25519 has no unhardened derivation, so *Use hardened addresses* has no effect.
+- Keys are Ed25519 (SLIP-0010) from the BIP39 seed. This is Sui's default `ED25519` scheme.
+- Sui Wallet / Slush create account *N* at `m/44'/784'/N'/0'/0'`: set **Account** to *N* and read row 0.
+- **Derived Addresses:** address = `0x` + BLAKE2b-256(`0x00` flag ‖ public key); public key as `sui keytool`
+  prints it (base64 of flag ‖ key); private key in the `suiprivkey1…` wallet export format (bech32 of flag ‖ key).
+- The key fields show the SLIP-0010 master, account and change-level keys (hex). There are no extended public keys.
+- Sui wallets use an **empty** BIP39 passphrase; any passphrase changes every key.
 
 ## Verifying the page
 
@@ -95,14 +110,14 @@ cargo install wasm-bindgen-cli --version 0.2.100 --locked
 ```
 
 `build.sh` compiles the WASM module, generates the JS glue, and runs `build_html.py`. That script
-patches `vendor/bip39-standalone.html` into `BIP39 - Mnemonic Code - Cardano Midnight Chia.html`.
+patches `vendor/bip39-standalone.html` into `BIP39 - Mnemonic Code - Cardano Midnight Chia Sui.html`.
 
 ## Layout
 
 ```
-BIP39 - Mnemonic Code - Cardano Midnight Chia.html   built page (commit after every rebuild)
+BIP39 - Mnemonic Code - Cardano Midnight Chia Sui.html  built page (commit after every rebuild)
 vendor/                                              official upstream release + signature + MIT license
-wasm-derive/src/lib.rs                               Midnight + Cardano + Chia derivation (Rust -> WASM)
+wasm-derive/src/lib.rs                               Midnight + Cardano + Chia + Sui derivation (Rust -> WASM)
 wasm-derive/build_html.py                            patches the upstream page (coins, selectors, hooks)
 wasm-derive/build.sh                                 full rebuild
 ```
